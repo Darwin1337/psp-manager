@@ -1,18 +1,16 @@
 import os
 import copy
 import utils
-import shutil
 import logging
 import argparse
+from tempfile import TemporaryDirectory
 
 from tabulate import tabulate
 
 # TODO
 # 1 - Actually write the ordering function
-# 2 - Implement reload option so the games/tools list can be refreshed
 # 3 - Strikethrough feature
 # 4 - Think about what to log. Right now, the only process being fully logged is the renaming
-# 5 - After renaming, I need to reload games
 # 6 - After ordering, I need to reload games
 # 7 - Submenu for ordering: A-Z, Z-A, divided and not divided by category
 # 8 - Add requirements.txt and complete README 
@@ -34,8 +32,12 @@ def list_files(items):
         return logging.warning("No games/tools were found")
         
     print(tabulate(
-      [[row_idx + 1, items[row_idx]["name"], items[row_idx]["date"]] for row_idx in range(len(items))],
-      headers=['#', 'File name', 'Date']
+        [
+            [index, item["name"], item.get("category_folder") or "Uncategorized", item["date"]]
+            for index, item in enumerate(items, start=1)
+        ],
+        headers=["#", "File name", "Category", "Date"],
+        disable_numparse=[2],
     ))
 
 def rename_files(items):
@@ -43,50 +45,35 @@ def rename_files(items):
     Renames ISO files in the given directory based on their PARAM.SFO titles.
     """
     isos = [item for item in items if item["category"] == utils.SearchQueries.ISO]
-    for iso in isos:
-        iso_path, file_name, dir = iso["path"], iso["name"], iso["directory"]
-        
-        if file_name != isos[0]["name"]:
+    for index, iso in enumerate(isos):
+        iso_path, file_name, directory = iso["path"], iso["name"], iso["directory"]
+
+        if index:
             logging.info("==========================================")
-        
+
         logging.info(f"Processing renaming for '{iso_path}'")
 
-        # Extract PARAM.SFO from the ISO
         try:
-            sfo = utils.extract_sfo(iso_path)
-            sfo_path, temp_dir = sfo[0], sfo[1]
-            if not os.path.isfile(sfo_path): raise
-            logging.info(f"Successfully extracted PARAM.SFO from ISO")
-        except Exception as e:
-            utils.log_warning_with_error(f"Error extracting PARAM.SFO from '{iso_path}', skipping", e)
-            continue
-          
-        # Get TITLE param from PARAM.SFO
-        try:
-            title = utils.parse_sfo(sfo_path, "TITLE")
-            logging.info(f"Successfully parsed PARAM.SFO: TITLE = '{title}'")
-        except Exception as e:
-            utils.log_warning_with_error(f"Error getting TITLE from '{sfo_path}', skipping", e)
-            continue
-        
-        # Sanitize TITLE before renaming
-        try:    
+            with TemporaryDirectory() as temp_dir:
+                sfo_path = utils.extract_sfo(iso_path, temp_dir)
+                title = utils.parse_sfo(sfo_path, "TITLE")
+
             sanitized_title = utils.sanitize_filename(title)
-            logging.info(f"Successfully sanitized TITLE to: '{sanitized_title}'")
-        except Exception as e:
-            utils.log_warning_with_error(f"Error sanitizing TITLE = '{title}' from '{sfo_path}', skipping", e)
-            continue
-        
-        # Rename the ISO
-        try:
+            if not sanitized_title:
+                raise ValueError("PARAM.SFO has no usable title")
+
             new_file_name = sanitized_title + utils.SearchQueries.ISO.value
-            new_iso_path = os.path.join(dir, new_file_name)
+            if new_file_name == file_name:
+                continue
+
+            new_iso_path = os.path.join(directory, new_file_name)
+            same_path = os.path.normcase(iso_path) == os.path.normcase(new_iso_path)
+            if not same_path and os.path.lexists(new_iso_path):
+                raise FileExistsError(new_iso_path)
             os.rename(iso_path, new_iso_path)
             logging.info(f"Done! Renamed '{file_name}' to '{new_file_name}'")
-            shutil.rmtree(temp_dir, ignore_errors=True)
         except Exception as e:
-            utils.log_warning_with_error(f"Error renaming '{file_name}' to '{new_file_name}', skipping", e)
-            continue
+            utils.log_warning_with_error(f"Error renaming '{iso_path}', skipping", e)
 
 def reorder_files(items):
     """
@@ -130,10 +117,11 @@ def main():
             list_files(directory.items)
         elif choice == "2":
             rename_files(directory.items)
+            directory.items = directory.load_directories()
         elif choice == "3":
             reorder_files(directory.items)
         elif choice == "4":
-            pass
+            directory.items = directory.load_directories()
         elif choice == "5":
             print("Exiting...")
             break

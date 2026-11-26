@@ -10,6 +10,7 @@ import platform
 
 from enum import Enum
 from datetime import datetime
+from pycdlib.pycdlibexception import PyCdlibInvalidInput
 
 class SearchQueries(Enum):
     """
@@ -25,7 +26,7 @@ class Folders(Enum):
     KEY = PATH_TO_DIR, [SEARCH_QUERY_1, SEARCH_QUERY_2, ...]
     """
     ISO = "ISO", [SearchQueries.ISO]
-    GAME = "PSP\\GAME", [SearchQueries.DIR, SearchQueries.ISO]
+    GAME = os.path.join("PSP", "GAME"), [SearchQueries.DIR, SearchQueries.ISO]
     
 class PSP:
     def __init__(self, path):
@@ -48,12 +49,31 @@ class PSP:
       
     def load_directories(self):
         """
-        Goes through all directories and returns every relevant file/directory
+        Finds games at the library roots and one level inside category folders.
         """
         items = []
         for directory in self.directories:
+            entries = parse_directory(directory["path"])
+            root_games = set()
             for query in directory["queries"]:
-                items.extend(filter_directory(parse_directory(directory["path"]), query))
+                root_items = filter_directory(entries, query)
+                items.extend(root_items)
+                if query == SearchQueries.DIR:
+                    root_games.update(item["path"] for item in root_items)
+
+            for entry in entries:
+                path = entry["path"]
+                if not os.path.isdir(path):
+                    continue
+                if directory["name"] == Folders.ISO.name and entry["name"].casefold() == "video":
+                    continue
+                if path in root_games:
+                    continue
+
+                category_entries = parse_directory(path)
+                for query in directory["queries"]:
+                    items.extend(filter_directory(category_entries, query, entry["name"]))
+
         items.sort(key=lambda item: item["timestamp"], reverse=True)
         return items
 
@@ -84,11 +104,10 @@ def get_creation_date(path_to_file, query):
     Credits: Mark Amery - https://stackoverflow.com/a/39501288
     """
     if query == SearchQueries.ISO:
+        stat = os.stat(path_to_file)
         if platform.system() == "Windows":
-            return os.path.getctime(path_to_file)
-        else:
-            stat = os.stat(path_to_file)
-            return stat.st_birthtime
+            return getattr(stat, "st_birthtime", stat.st_ctime)
+        return getattr(stat, "st_birthtime", stat.st_mtime)
     elif query == SearchQueries.DIR:
         return os.path.getmtime(path_to_file)
     else: raise Exception()
@@ -99,7 +118,15 @@ def parse_directory(dir):
     """
     return [] if not os.path.isdir(dir) else [{ "name": item, "path": os.path.join(dir, item), "directory": dir} for item in os.listdir(dir)]
 
-def filter_directory(dir, query):
+def is_game_directory(path):
+    """Checks whether a directory contains a PSP or PS1 executable."""
+    if not os.path.isdir(path):
+        return False
+    with os.scandir(path) as entries:
+        return any(entry.name.casefold() == "eboot.pbp" and entry.is_file() for entry in entries)
+
+
+def filter_directory(dir, query, category_folder=None):
     """
     Filters an array of files or directories based on query.
     Returns their names, paths, and creation/last modified dates.
@@ -110,11 +137,13 @@ def filter_directory(dir, query):
             try:
                 file_creation_date = get_creation_date(path, query)
                 to_readable_date = datetime.fromtimestamp(file_creation_date).strftime("%d-%m-%Y %H:%M:%S")
-            except:
-                raise Exception(f"Could not retrieve {"creation" if query == SearchQueries.ISO else "last modified"} date for: {path}")
+            except (OSError, OverflowError, ValueError) as error:
+                date_type = "creation" if query == SearchQueries.ISO else "last modified"
+                raise OSError(f"Could not retrieve {date_type} date for: {path}") from error
               
             return {
                 "category": query,
+                "category_folder": category_folder,
                 "name": name,
                 "path": path,
                 "timestamp": file_creation_date,
@@ -126,7 +155,7 @@ def filter_directory(dir, query):
     if query == SearchQueries.ISO:
         is_valid = lambda path: os.path.isfile(path) and path.lower().endswith(SearchQueries.ISO.value)
     elif query == SearchQueries.DIR:
-        is_valid = os.path.isdir
+        is_valid = is_game_directory
     else:
         return []
 
@@ -139,22 +168,23 @@ def join_with_script_path(file):
     """
     return os.path.join(os.path.dirname(os.path.realpath(sys.argv[0])), file)
 
-def extract_sfo(iso_path):
+def extract_sfo(iso_path, temp_dir):
     """
     Extracts the PARAM.SFO file from a given ISO file using pycdlib.
     """
     iso = pycdlib.PyCdlib()
-    temp_dir = join_with_script_path("temp")
-    
-    with open(iso_path, "rb") as b:
-        iso.open_fp(b)
-        os.makedirs(temp_dir, exist_ok=True)
-        extracted_file_path = os.path.join(temp_dir, "PARAM.SFO")
-        
-        with open(extracted_file_path, "wb") as f:
-            iso.get_file_from_iso_fp(f, iso_path="/PSP_GAME/PARAM.SFO")
-        iso.close()
-    return extracted_file_path, temp_dir
+    extracted_file_path = os.path.join(temp_dir, "PARAM.SFO")
+    with open(iso_path, "rb") as image:
+        iso.open_fp(image)
+        try:
+            with open(extracted_file_path, "wb") as file:
+                try:
+                    iso.get_file_from_iso_fp(file, iso_path="/PSP_GAME/PARAM.SFO")
+                except PyCdlibInvalidInput:
+                    iso.get_file_from_iso_fp(file, iso_path="/PSP_GAME/PARAM.SFO;1")
+        finally:
+            iso.close()
+    return extracted_file_path
 
 def parse_sfo(sfo_path, param):
     """
