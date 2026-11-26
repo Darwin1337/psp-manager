@@ -33,11 +33,17 @@ def list_files(items):
         
     print(tabulate(
         [
-            [index, item["name"], item.get("category_folder") or "Uncategorized", item["date"]]
+            [
+                index,
+                item["name"],
+                item["source"],
+                item.get("category_folder") or "Uncategorized",
+                item["date"],
+            ]
             for index, item in enumerate(items, start=1)
         ],
-        headers=["#", "File name", "Category", "Date"],
-        disable_numparse=[2],
+        headers=["#", "File name", "Source", "Category", "Date"],
+        disable_numparse=[3],
     ))
 
 def rename_files(items):

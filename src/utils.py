@@ -40,10 +40,12 @@ class PSP:
         """
         directories = []
         for folder in Folders:
+            relative_path, queries = folder.value
             directories.append({
                 "name": folder.name,
-                "path": os.path.join(self.path, folder.value[0]),
-                "queries": folder.value[1]
+                "path": os.path.join(self.path, relative_path),
+                "source": relative_path.replace(os.sep, "/"),
+                "queries": queries,
             })
         return directories
       
@@ -54,9 +56,10 @@ class PSP:
         items = []
         for directory in self.directories:
             entries = parse_directory(directory["path"])
+            source = directory["source"]
             root_games = set()
             for query in directory["queries"]:
-                root_items = filter_directory(entries, query)
+                root_items = filter_directory(entries, query, source)
                 items.extend(root_items)
                 if query == SearchQueries.DIR:
                     root_games.update(item["path"] for item in root_items)
@@ -72,7 +75,7 @@ class PSP:
 
                 category_entries = parse_directory(path)
                 for query in directory["queries"]:
-                    items.extend(filter_directory(category_entries, query, entry["name"]))
+                    items.extend(filter_directory(category_entries, query, source, entry["name"]))
 
         items.sort(key=lambda item: item["timestamp"], reverse=True)
         return items
@@ -126,7 +129,7 @@ def is_game_directory(path):
         return any(entry.name.casefold() == "eboot.pbp" and entry.is_file() for entry in entries)
 
 
-def filter_directory(dir, query, category_folder=None):
+def filter_directory(dir, query, source, category_folder=None):
     """
     Filters an array of files or directories based on query.
     Returns their names, paths, and creation/last modified dates.
@@ -144,6 +147,7 @@ def filter_directory(dir, query, category_folder=None):
             return {
                 "category": query,
                 "category_folder": category_folder,
+                "source": source,
                 "name": name,
                 "path": path,
                 "timestamp": file_creation_date,
