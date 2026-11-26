@@ -1,0 +1,2 @@
+pycdlib==1.22.0
+tabulate==0.10.0
