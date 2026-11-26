@@ -80,20 +80,6 @@ class PSP:
         items.sort(key=lambda item: item["timestamp"], reverse=True)
         return items
 
-def render_menu(headers, content):
-    """
-    Renders headers and content of an interactive menu using print().
-    """
-    for idx in range(len(headers)):
-        print(("\n" if idx == 0 else "") + headers[idx])
-        
-    for idx in range(len(content)):
-        print((f"\n{idx + 1}. " if idx == 0 else f"{idx + 1}. ") + content[idx])
-        
-    choice = input("\nEnter your choice: ")
-    print()
-    return choice
-
 def log_warning_with_error(str, e):
     """
     Logs both an error and a warning when an exception is caught.

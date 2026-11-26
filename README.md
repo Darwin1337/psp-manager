@@ -1,10 +1,10 @@
 # psp-manager
 
-List and rename PSP games and tools from the command line.
+List and rename PSP games and tools in a Tkinter desktop window.
 
 ## Install
 
-From the project folder, create a virtual environment.
+Use Python with Tkinter installed. From the project folder, create a virtual environment.
 
 ```text
 python -m venv .venv
@@ -19,19 +19,19 @@ python -m pip install -r requirements.txt
 ## Run
 
 ```text
-python src/main.py -i "path/to/psp"
+python src/main.py
 ```
 
-- `-i` / `--input` takes the path to your PSP drive or library folder.
-- `-h` / `--help` shows command-line help.
+Choose your PSP drive or library folder in the folder picker. The window opens with the library listed newest first.
 
-Enter a number in the menu.
+- `-i` / `--input` opens the given path directly.
+- `-h` / `--help` shows command-line help.
 
 1. **List** shows games and tools, newest first.
 2. **Rename** uses each ISO's embedded title to rename it in the same folder. If the new name is already taken, the ISO keeps its current name.
 3. **Order** shows a single alphabetical preview across all categories.
 4. **Reload drive** rescans the library.
-5. **Exit** closes the script.
+5. **Exit** closes the window.
 
 The script supports one level of category folders under `ISO` and `PSP/GAME`. Category names appear in the list.
 

@@ -1,11 +1,11 @@
-import os
-import copy
-import utils
-import logging
 import argparse
+import logging
+import os
+import tkinter as tk
 from tempfile import TemporaryDirectory
+from tkinter import filedialog, messagebox, ttk
 
-from tabulate import tabulate
+import utils
 
 # TODO
 # 1 - Actually write the ordering function
@@ -24,33 +24,12 @@ logging.basicConfig(
     ]
 )
 
-def list_files(items):
-    """
-    Lists games/tools, sorted by creation/last modified date.
-    """
-    if len(items) == 0:
-        return logging.warning("No games/tools were found")
-        
-    print(tabulate(
-        [
-            [
-                index,
-                item["name"],
-                item["source"],
-                item.get("category_folder") or "Uncategorized",
-                item["date"],
-            ]
-            for index, item in enumerate(items, start=1)
-        ],
-        headers=["#", "File name", "Source", "Category", "Date"],
-        disable_numparse=[3],
-    ))
-
 def rename_files(items):
     """
     Renames ISO files in the given directory based on their PARAM.SFO titles.
     """
     isos = [item for item in items if item["category"] == utils.SearchQueries.ISO]
+    skipped = 0
     for index, iso in enumerate(isos):
         iso_path, file_name, directory = iso["path"], iso["name"], iso["directory"]
 
@@ -80,63 +59,117 @@ def rename_files(items):
             logging.info(f"Done! Renamed '{file_name}' to '{new_file_name}'")
         except Exception as e:
             utils.log_warning_with_error(f"Error renaming '{iso_path}', skipping", e)
+            skipped += 1
+    return skipped
 
-def reorder_files(items):
-    """
-    Orders files alphabetically.
-    """
-    try:
-        new_items = copy.deepcopy(items)
-        new_items.sort(key=lambda item: utils.sanitize_filename_ordering(item))
-        list_files(new_items)
-    except Exception as e:
-        utils.log_warning_with_error(f"Error ordering files alphabetically", e)
+
+class LibraryWindow:
+    def __init__(self, root, library):
+        self.root = root
+        self.library = library
+        root.title("PSP Manager")
+
+        frame = ttk.Frame(root, padding=12)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        header = ttk.Frame(frame)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text="Current directory").grid(row=0, column=0, sticky="w")
+        ttk.Label(header, text=library.path, wraplength=520).grid(row=1, column=0, sticky="w")
+        self.count = ttk.Label(header)
+        self.count.grid(row=2, column=0, sticky="w", pady=(6, 0))
+
+        placeholder = tk.Canvas(header, width=144, height=80, background="#e8ebed",
+                                highlightthickness=0)
+        placeholder.create_text(72, 40, text="Image placeholder", fill="#50585d")
+        placeholder.grid(row=0, column=1, rowspan=3, padx=(12, 0), sticky="ne")
+
+        table = ttk.Frame(frame)
+        table.grid(row=1, column=0, sticky="nsew")
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        columns = ("#", "File name", "Source", "Category", "Date")
+        self.tree = ttk.Treeview(table, columns=columns, show="headings", height=16)
+        for name, width in zip(columns, (44, 320, 88, 140, 155)):
+            self.tree.heading(name, text=name, anchor="w")
+            self.tree.column(name, width=width, stretch=(name == "File name"))
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        horizontal = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.tree.configure(xscrollcommand=horizontal.set)
+
+        actions = ttk.Frame(frame)
+        actions.grid(row=2, column=0, sticky="ew", pady=(12, 0))
+        for label, command in (("List", self.list_files), ("Rename", self.rename),
+                               ("Order", self.order), ("Reload drive", self.reload)):
+            ttk.Button(actions, text=label, command=command).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="Exit", command=root.destroy).pack(side="right")
+        self.list_files()
+
+    def show_items(self, items):
+        self.tree.delete(*self.tree.get_children())
+        for index, item in enumerate(items, start=1):
+            self.tree.insert("", "end", values=(index, item["name"], item["source"],
+                             item["category_folder"] or "Uncategorized", item["date"]))
+        self.count.configure(text=f"Total games/tools: {len(items)}")
+
+    def list_files(self):
+        self.show_items(self.library.items)
+
+    def order(self):
+        self.show_items(sorted(self.library.items, key=utils.sanitize_filename_ordering))
+
+    def reload(self):
+        try:
+            if not os.path.isdir(self.library.path):
+                raise FileNotFoundError(f"Directory '{self.library.path}' does not exist")
+            self.library.items = self.library.load_directories()
+        except OSError as error:
+            messagebox.showerror("Reload drive", str(error), parent=self.root)
+            return
+        self.list_files()
+
+    def rename(self):
+        skipped = rename_files(self.library.items)
+        self.reload()
+        if skipped:
+            messagebox.showwarning("Rename", f"Skipped {skipped} ISO(s). See app.log for details.",
+                                   parent=self.root)
 
 def main():
-    """
-    Main function to display a menu and handle user input.
-    """
     parser = argparse.ArgumentParser(description="Manage your PSP library")
     parser.add_argument(
         "-i",
         "--input",
-        required=True,
-        help="Directory containg a known PSP structure",
+        help="Directory containing a PSP library (opens a folder picker if omitted)",
     )
     
     args = parser.parse_args()
-    input_dir = args.input
-    
-    if not os.path.isdir(input_dir):
-        logging.error(f"Directory '{input_dir}' does not exist")
+    root = tk.Tk()
+    root.withdraw()
+    path = args.input or filedialog.askdirectory(parent=root, title="Open PSP library",
+                                                 mustexist=True)
+    if not path:
+        root.destroy()
         return
-      
-    directory = utils.PSP(input_dir)
+    try:
+        if not os.path.isdir(path):
+            raise FileNotFoundError(f"Directory '{path}' does not exist")
+        library = utils.PSP(os.path.abspath(path))
+    except OSError as error:
+        messagebox.showerror("Open PSP library", str(error), parent=root)
+        root.destroy()
+        return
+    LibraryWindow(root, library)
+    root.deiconify()
+    root.mainloop()
 
-    while True:
-        choice = utils.render_menu(
-            [f"Current directory: {input_dir}", f"Total games/tools: {len(directory.items)}"],
-            ["List", "Rename", "Order", "Reload drive", "Exit"]
-        )
-        
-        if choice == "1":
-            list_files(directory.items)
-        elif choice == "2":
-            rename_files(directory.items)
-            directory.items = directory.load_directories()
-        elif choice == "3":
-            reorder_files(directory.items)
-        elif choice == "4":
-            directory.items = directory.load_directories()
-        elif choice == "5":
-            print("Exiting...")
-            break
-        else:
-            print("Invalid choice. Please try again")
-        
+
 if __name__ == "__main__":
-  try:
-      main()
-  except Exception as e:
-      logging.error(e)
-      exit()
+    main()
