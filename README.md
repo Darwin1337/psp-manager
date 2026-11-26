@@ -35,6 +35,17 @@ Enter a number in the menu.
 
 The script supports one level of category folders under `ISO` and `PSP/GAME`. Category names appear in the list.
 
+## Tests
+
+After installing the application requirements, run this from the repository root.
+
+```text
+python -B -m unittest discover -s tests -v
+```
+
+The suite uses temporary libraries and needs no PSP or additional dependencies.
+The `-B` flag keeps Python bytecode caches out of the repository.
+
 ## Sample library
 
 ```text
